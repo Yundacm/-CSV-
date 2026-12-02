@@ -21,11 +21,20 @@ with tab1:
 
     if uploaded_file_1 is not None:
         try:
-            df = pd.read_csv(
-                uploaded_file_1,
-                encoding='gb18030',
-                dtype={'编码': str, '运单号': str, '收件人电话': str, '收件人身份证号码': str}
-            )
+            raw_bytes_1 = uploaded_file_1.getvalue()
+            df = None
+            for enc in ['utf-8-sig', 'gb18030', 'gbk', 'utf-8']:
+                try:
+                    df = pd.read_csv(
+                        io.BytesIO(raw_bytes_1),
+                        encoding=enc,
+                        dtype={'编码': str, '运单号': str, '收件人电话': str, '收件人身份证号码': str}
+                    )
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if df is None:
+                raise ValueError("ไม่สามารถอ่านไฟล์ CSV ได้ (รูปแบบ Encoding ไม่รองรับ)")
 
             def clean_text(val):
                 if pd.isna(val):
