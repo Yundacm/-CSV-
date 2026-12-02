@@ -23,18 +23,24 @@ with tab1:
         try:
             raw_bytes_1 = uploaded_file_1.getvalue()
             df = None
-            for enc in ['utf-8-sig', 'gb18030', 'gbk', 'utf-8']:
+            dtype_map = {'编码': str, '运单号': str, '收件人电话': str, '收件人身份证号码': str}
+            
+            # ลองอ่านตามมาตรฐาน Encoding ต่างๆ (UTF-8, ภาษาจีน GB18030/GBK, ภาษาไทย CP874)
+            for enc in ['utf-8-sig', 'utf-8', 'gb18030', 'gbk', 'cp874']:
                 try:
-                    df = pd.read_csv(
-                        io.BytesIO(raw_bytes_1),
-                        encoding=enc,
-                        dtype={'编码': str, '运单号': str, '收件人电话': str, '收件人身份证号码': str}
-                    )
+                    df = pd.read_csv(io.BytesIO(raw_bytes_1), encoding=enc, dtype=dtype_map)
                     break
                 except UnicodeDecodeError:
                     continue
+            
+            # ถ้ายังไม่ผ่าน (เช่น มีอักขระปนกันหลายภาษา) ให้อ่านด้วย gb18030 แบบข้ามตัวเสีย
             if df is None:
-                raise ValueError("ไม่สามารถอ่านไฟล์ CSV ได้ (รูปแบบ Encoding ไม่รองรับ)")
+                df = pd.read_csv(
+                    io.BytesIO(raw_bytes_1),
+                    encoding='gb18030',
+                    encoding_errors='replace',
+                    dtype=dtype_map
+                )
 
             def clean_text(val):
                 if pd.isna(val):
