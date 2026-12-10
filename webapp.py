@@ -1,16 +1,23 @@
 import io
 import re
+import random
 from datetime import datetime
 import streamlit as st
 import pandas as pd
+import openpyxl
+from openpyxl.styles import PatternFill, Font
 from openpyxl.utils import get_column_letter
 
 # ตั้งค่าหน้าเว็บ
 st.set_page_config(page_title="ระบบจัดการไฟล์ 清单 อัตโนมัติ", page_icon="📦", layout="centered")
 st.title("📦 ระบบจัดการไฟล์ 清单 อัตโนมัติ")
 
-# แบ่งหน้าจอเป็น 2 แท็บตามประเภทงาน
-tab1, tab2 = st.tabs(["📑 1. 清单优化", "💰 2. จัดการบิลขนส่งรายวัน (导出财务)"])
+# แบ่งหน้าจอเป็น 3 แท็บตามประเภทงาน
+tab1, tab2, tab3 = st.tabs([
+    "📑 1. 清单优化",
+    "💰 2. จัดการบิลขนส่งรายวัน (导出财务)",
+    "📋 3. ตรวจสอบน้ำหนักและสรุปภาษี (生成B)"
+])
 
 # ==========================================
 # TAB 1: 清单优化
@@ -25,7 +32,6 @@ with tab1:
             df = None
             dtype_map = {'编码': str, '运单号': str, '收件人电话': str, '收件人身份证号码': str}
             
-            # ลองอ่านตามมาตรฐาน Encoding ต่างๆ (UTF-8, ภาษาจีน GB18030/GBK, ภาษาไทย CP874)
             for enc in ['utf-8-sig', 'utf-8', 'gb18030', 'gbk', 'cp874']:
                 try:
                     df = pd.read_csv(io.BytesIO(raw_bytes_1), encoding=enc, dtype=dtype_map)
@@ -33,7 +39,6 @@ with tab1:
                 except UnicodeDecodeError:
                     continue
             
-            # ถ้ายังไม่ผ่าน (เช่น มีอักขระปนกันหลายภาษา) ให้อ่านด้วย gb18030 แบบข้ามตัวเสีย
             if df is None:
                 df = pd.read_csv(
                     io.BytesIO(raw_bytes_1),
@@ -305,21 +310,17 @@ with tab2:
 
             df_bill = df_bill[target_cols].copy()
 
-            # Clean อักขระควบคุมทุกคอลัมน์
             for col in target_cols:
                 df_bill[col] = clean_control_chars(df_bill[col]).str.strip()
 
-            # แปลงตัวเลข
             int_cols = ['毛重', '长度', '宽度', '高度']
             for col in int_cols:
                 df_bill[col] = pd.to_numeric(df_bill[col], errors='coerce').fillna(0).astype(int)
 
             df_bill['税金'] = pd.to_numeric(df_bill['税金'], errors='coerce').fillna(0.0)
 
-            # ลบแถวที่ 运单号 ซ้ำกัน
             df_bill = df_bill.drop_duplicates(subset=['运单号'], keep='first').copy()
 
-            # ตรวจคอลัมน์ 省
             df_bill['省'] = (
                 df_bill['省']
                 .str.replace(' ', '', regex=False)
@@ -333,13 +334,11 @@ with tab2:
                 for _, row in invalid_rows.iterrows()
             ]
 
-            # หารหน่วยตามเงื่อนไข
             df_bill['毛重'] = df_bill['毛重'] / 1000.0
             df_bill['长度'] = df_bill['长度'] / 10.0
             df_bill['宽度'] = df_bill['宽度'] / 10.0
             df_bill['高度'] = df_bill['高度'] / 10.0
 
-            # เรียงลำดับข้อมูลตามพินอิน
             df_bill = df_bill.sort_values(
                 by='用户昵称',
                 ascending=True,
@@ -347,7 +346,6 @@ with tab2:
                 key=pinyin_sort_key
             ).reset_index(drop=True)
 
-            # สร้างไฟล์ Excel ใน Memory (BytesIO)
             yymmdd = datetime.now().strftime('%y%m%d')
             bill_filename = f"导出财务{yymmdd}.xlsx"
 
@@ -356,12 +354,10 @@ with tab2:
                 df_bill.to_excel(writer, index=False, sheet_name='Sheet1')
                 ws = writer.sheets['Sheet1']
 
-                # บังคับคอลัมน์ 运单号 เป็น Text (@)
                 for row_idx in range(2, len(df_bill) + 2):
                     cell = ws.cell(row=row_idx, column=2)
                     cell.number_format = '@'
 
-                # ปรับความกว้างคอลัมน์อัตโนมัติ
                 for col_idx, col_name in enumerate(df_bill.columns, start=1):
                     col_letter = get_column_letter(col_idx)
                     max_data_width = df_bill[col_name].map(calc_display_width).max() if not df_bill.empty else 0
@@ -370,7 +366,6 @@ with tab2:
 
             output_bill.seek(0)
 
-            # แสดงผลลัพธ์และแจ้งเตือนบนหน้าเว็บ
             st.success(f"✅ จัดระเบียบข้อมูลสำเร็จ! จำนวนรายการสุทธิ: **{len(df_bill)}** แถว")
 
             if warnings:
@@ -389,3 +384,214 @@ with tab2:
 
         except Exception as e:
             st.error(f"เกิดข้อผิดพลาดในการประมวลผลบิล: {e}")
+
+
+# ==========================================
+# TAB 3: ตรวจสอบน้ำหนักและสรุปภาษี (生成B)
+# ==========================================
+with tab3:
+    st.subheader("อัปโหลดไฟล์ 生成B (.xlsx)")
+    uploaded_file_3 = st.file_uploader("ลากไฟล์ 生成B (.xlsx) มาวางที่นี่", type=['xlsx'], key="uploader_tab3")
+
+    if uploaded_file_3 is not None:
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(uploaded_file_3.getvalue()))
+            ws1 = wb.worksheets[0]
+
+            # 1. หาแถวสุดท้ายของข้อมูลจริง (ไม่นับแถว 合计 ด้านล่าง)
+            last_row = ws1.max_row
+            while last_row >= 5:
+                val_a = str(ws1.cell(last_row, 1).value or "").strip()
+                val_c = str(ws1.cell(last_row, 3).value or "").strip()
+                if val_a == "合计":
+                    last_row -= 1
+                    break
+                if val_c != "":
+                    break
+                last_row -= 1
+
+            if last_row < 5:
+                st.error("❌ ไม่พบข้อมูลในตาราง (ตั้งแต่แถวที่ 5 ลงไป)")
+                st.stop()
+
+            # 2. ล้างสีพื้นหลังและคอมเมนต์เดิมในช่วงข้อมูล (C5 ถึง S)
+            no_fill = PatternFill(fill_type=None)
+            for r in range(5, last_row + 1):
+                for c in range(3, 20):
+                    cell = ws1.cell(r, c)
+                    cell.fill = no_fill
+                    cell.comment = None
+
+            # 3. แทรกคอลัมน์ J (Weight Check) และเลื่อน Merged Cells + สูตรทั้งหมด
+            merged_ranges_coords = [
+                (rng.min_row, rng.min_col, rng.max_row, rng.max_col)
+                for rng in ws1.merged_cells.ranges
+            ]
+            for rng_str in [str(r) for r in ws1.merged_cells.ranges]:
+                ws1.unmerge_cells(rng_str)
+
+            ws1.insert_cols(10)  # แทรกที่คอลัมน์ J (index 10)
+            ws1.cell(4, 10).value = "Weight Check"
+            ws1.cell(4, 10).font = Font(bold=True)
+
+            # ผสานเซลล์กลับคืนตามตำแหน่งใหม่ (คอลัมน์ >= 10 เลื่อนขวา 1 ช่อง, หัวตาราง A1:Z1 ขยายถึง AA1)
+            for min_r, min_c, max_r, max_c in merged_ranges_coords:
+                if min_r <= 3 and min_c == 1 and max_c >= 10:
+                    new_min_c = min_c
+                    new_max_c = max_c + 1
+                else:
+                    new_min_c = min_c + 1 if min_c >= 10 else min_c
+                    new_max_c = max_c + 1 if max_c >= 10 else max_c
+                ws1.merge_cells(
+                    start_row=min_r, start_column=new_min_c,
+                    end_row=max_r, end_column=new_max_c
+                )
+
+            # อัปเดตสูตรใน Sheet1 ที่เลื่อนคอลัมน์ (แถวข้อมูลและแถว 合计)
+            def shift_formula_cols(formula_str):
+                if not isinstance(formula_str, str) or not formula_str.startswith('='):
+                    return formula_str
+                def repl(m):
+                    col_letters = m.group(1)
+                    row_num = m.group(2)
+                    col_idx = openpyxl.utils.column_index_from_string(col_letters)
+                    if col_idx >= 10:
+                        col_idx += 1
+                    return f"{get_column_letter(col_idx)}{row_num}"
+                return re.sub(r'\b([A-Z]{1,2})(\d+)\b', repl, formula_str)
+
+            for r in range(5, ws1.max_row + 1):
+                for c in range(1, ws1.max_column + 1):
+                    val = ws1.cell(r, c).value
+                    if isinstance(val, str) and val.startswith('='):
+                        ws1.cell(r, c).value = shift_formula_cols(val)
+
+            # 4. ตรวจสอบและปรับแก้ข้อมูลใน Sheet1
+            blue_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+            red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+            yellow_fill = PatternFill(start_color="FFFF00", end_color="FFFF00", fill_type="solid")
+
+            fixed_count = 0
+            abnormal_items = []
+            current_waybill = ""
+
+            for r in range(5, last_row + 1):
+                raw_wb = str(ws1.cell(r, 2).value or "").strip()
+                if raw_wb != "":
+                    current_waybill = raw_wb
+
+                # เช็กคอลัมน์ H (毛重KG = col 8) และ I (净重KG = col 9)
+                val_h = ws1.cell(r, 8).value
+                val_i = ws1.cell(r, 9).value
+
+                if val_i is not None and str(val_i).strip() != "":
+                    try:
+                        gross_w = float(val_h)
+                        orig_net_w = float(val_i)
+                        diff_w = orig_net_w - gross_w
+
+                        if diff_w >= 0:
+                            # สุ่มลดค่า 净重KG ให้น้อยกว่า 毛重KG ระหว่าง 0.01 - 0.10
+                            rand_diff = random.randint(1, 10) / 100.0
+                            new_net_w = round(gross_w - rand_diff, 2)
+                            if new_net_w <= 0:
+                                new_net_w = round(gross_w / 2.0, 2)
+
+                            ws1.cell(r, 9).value = new_net_w
+                            ws1.cell(r, 10).value = True
+                            fixed_count += 1
+
+                            if diff_w > 2.0:
+                                ws1.cell(r, 9).fill = red_fill
+                                abnormal_items.append(
+                                    f"- แถว **{r}** | 运单编号: `{current_waybill}` "
+                                    f"(毛重: `{gross_w}`, 净重เดิม: `{orig_net_w}` ➡️ ปรับเป็น: `{new_net_w}`)"
+                                )
+                            else:
+                                ws1.cell(r, 9).fill = blue_fill
+                        else:
+                            ws1.cell(r, 10).value = True
+                    except (ValueError, TypeError):
+                        pass
+
+                # เช็กคอลัมน์ K (内件毛重KG = col 11) หากเท่ากับ 0 ให้ทำสีเหลือง
+                val_k = ws1.cell(r, 11).value
+                if val_k is not None and str(val_k).strip() != "":
+                    try:
+                        if float(val_k) == 0:
+                            ws1.cell(r, 11).fill = yellow_fill
+                    except (ValueError, TypeError):
+                        pass
+
+            # 5. สร้างหรืออัปเดต Sheet2 สรุปยอดภาษีรายพัสดุอัตโนมัติ
+            if "Sheet2" in wb.sheetnames:
+                ws2 = wb["Sheet2"]
+                ws2.delete_rows(1, ws2.max_row)
+            else:
+                ws2 = wb.create_sheet(title="Sheet2", index=1)
+
+            ws2.cell(1, 1).value = "运单号"
+            ws2.cell(1, 2).value = "运单编号"
+            ws2.cell(1, 3).value = "应缴税款"
+            ws2.cell(1, 4).value = "实缴税款"
+            for c in range(1, 5):
+                ws2.cell(1, c).font = Font(bold=True)
+
+            current_waybill = ""
+            sheet1_name = ws1.title
+
+            for r in range(5, last_row + 1):
+                s2_row = r - 3
+                raw_wb = str(ws1.cell(r, 2).value or "").strip()
+
+                if raw_wb != "":
+                    current_waybill = raw_wb
+                    ws2.cell(s2_row, 1).value = current_waybill
+                    ws2.cell(s2_row, 2).value = current_waybill
+                else:
+                    ws2.cell(s2_row, 1).value = current_waybill
+
+                ws2.cell(s2_row, 1).number_format = '@'
+                ws2.cell(s2_row, 2).number_format = '@'
+                ws2.cell(s2_row, 3).value = f"='{sheet1_name}'!Q{r}"
+                ws2.cell(s2_row, 4).value = f'=IF(B{s2_row}<>"",SUMIF(A:A,B{s2_row},C:C),"")'
+
+            # ปรับความกว้างคอลัมน์ใน Sheet2 ให้อ่านง่าย
+            ws2.column_dimensions['A'].width = 18
+            ws2.column_dimensions['B'].width = 18
+            ws2.column_dimensions['C'].width = 14
+            ws2.column_dimensions['D'].width = 14
+
+            # 6. ปรับความสูงของทุกแถวใน Sheet1 และ Sheet2 ให้เป็น 14 ทั้งหมด
+            for r in range(1, ws1.max_row + 1):
+                ws1.row_dimensions[r].height = 14
+
+            for r in range(1, ws2.max_row + 1):
+                ws2.row_dimensions[r].height = 14
+
+            # บันทึกไฟล์ลง Memory
+            output_gen_b = io.BytesIO()
+            wb.save(output_gen_b)
+            output_gen_b.seek(0)
+
+            base_name_3 = uploaded_file_3.name.rsplit('.', 1)[0]
+            out_filename_3 = f"{base_name_3}_Checked.xlsx"
+
+            st.success(f"✅ ประมวลผลสำเร็จ! ปรับแก้คอลัมน์ 净重KG ทั้งหมด **{fixed_count}** แถว และปรับความสูงทุกแถวเป็น 14 เรียบร้อยแล้ว")
+
+            if abnormal_items:
+                st.warning(f"⚠️ พบรายการที่ 净重KG เดิมมากกว่า 毛重KG เกิน 2.0 จำนวน **{len(abnormal_items)}** รายการ (ระบบปรับตัวเลขให้แล้วและไฮไลต์สีแดงในไฟล์):")
+                with st.expander("คลิกเพื่อดูเลขพัสดุที่ผิดปกติ", expanded=True):
+                    st.markdown("\n".join(abnormal_items))
+            else:
+                st.info("✅ ไม่พบรายการที่ 净重KG เกิน 毛重KG มากกว่า 2.0")
+
+            st.download_button(
+                label=f"📥 ดาวน์โหลดไฟล์ {out_filename_3}",
+                data=output_gen_b,
+                file_name=out_filename_3,
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+
+        except Exception as e:
+            st.error(f"เกิดข้อผิดพลาดในการประมวลผลไฟล์ 生成B: {e}")
