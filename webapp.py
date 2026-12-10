@@ -414,15 +414,7 @@ with tab3:
                 st.error("❌ ไม่พบข้อมูลในตาราง (ตั้งแต่แถวที่ 5 ลงไป)")
                 st.stop()
 
-            # 2. ล้างสีพื้นหลังและคอมเมนต์เดิมในช่วงข้อมูล (C5 ถึง S)
-            no_fill = PatternFill(fill_type=None)
-            for r in range(5, last_row + 1):
-                for c in range(3, 20):
-                    cell = ws1.cell(r, c)
-                    cell.fill = no_fill
-                    cell.comment = None
-
-            # 3. แทรกคอลัมน์ J (Weight Check) และเลื่อน Merged Cells + สูตรทั้งหมด
+            # 2. เก็บพิกัดและยกเลิกการผสานเซลล์ (Unmerge) ก่อน เพื่อไม่ให้ติด Error MergedCell read-only
             merged_ranges_coords = [
                 (rng.min_row, rng.min_col, rng.max_row, rng.max_col)
                 for rng in ws1.merged_cells.ranges
@@ -430,6 +422,16 @@ with tab3:
             for rng_str in [str(r) for r in ws1.merged_cells.ranges]:
                 ws1.unmerge_cells(rng_str)
 
+            # 3. ล้างสีพื้นหลังและคอมเมนต์เดิมในช่วงข้อมูล (C5 ถึง S)
+            no_fill = PatternFill(fill_type=None)
+            for r in range(5, last_row + 1):
+                for c in range(3, 20):
+                    cell = ws1.cell(r, c)
+                    cell.fill = no_fill
+                    if cell.comment is not None:
+                        cell.comment = None
+
+            # 4. แทรกคอลัมน์ J (Weight Check)
             ws1.insert_cols(10)  # แทรกที่คอลัมน์ J (index 10)
             ws1.cell(4, 10).value = "Weight Check"
             ws1.cell(4, 10).font = Font(bold=True)
@@ -466,7 +468,7 @@ with tab3:
                     if isinstance(val, str) and val.startswith('='):
                         ws1.cell(r, c).value = shift_formula_cols(val)
 
-            # 4. ตรวจสอบและปรับแก้ข้อมูลใน Sheet1
+            # 5. ตรวจสอบและปรับแก้ข้อมูลใน Sheet1
             blue_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
             red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
             yellow_fill = PatternFill(start_color="FFFF00", end_color="FFFF00", fill_type="solid")
@@ -523,7 +525,7 @@ with tab3:
                     except (ValueError, TypeError):
                         pass
 
-            # 5. สร้างหรืออัปเดต Sheet2 สรุปยอดภาษีรายพัสดุอัตโนมัติ
+            # 6. สร้างหรืออัปเดต Sheet2 สรุปยอดภาษีรายพัสดุอัตโนมัติ
             if "Sheet2" in wb.sheetnames:
                 ws2 = wb["Sheet2"]
                 ws2.delete_rows(1, ws2.max_row)
@@ -556,13 +558,12 @@ with tab3:
                 ws2.cell(s2_row, 3).value = f"='{sheet1_name}'!Q{r}"
                 ws2.cell(s2_row, 4).value = f'=IF(B{s2_row}<>"",SUMIF(A:A,B{s2_row},C:C),"")'
 
-            # ปรับความกว้างคอลัมน์ใน Sheet2 ให้อ่านง่าย
             ws2.column_dimensions['A'].width = 18
             ws2.column_dimensions['B'].width = 18
             ws2.column_dimensions['C'].width = 14
             ws2.column_dimensions['D'].width = 14
 
-            # 6. ปรับความสูงของทุกแถวใน Sheet1 และ Sheet2 ให้เป็น 14 ทั้งหมด
+            # 7. ปรับความสูงของทุกแถวใน Sheet1 และ Sheet2 ให้เป็น 14 ทั้งหมด
             for r in range(1, ws1.max_row + 1):
                 ws1.row_dimensions[r].height = 14
 
