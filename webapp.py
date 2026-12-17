@@ -522,14 +522,52 @@ with tab3:
                     except (ValueError, TypeError):
                         pass
 
-                # เช็กคอลัมน์ K (内件毛重KG = col 11) หากเท่ากับ 0 ให้ทำสีเหลือง
-                val_k = ws1.cell(r, 11).value
-                if val_k is not None and str(val_k).strip() != "":
-                    try:
-                        if float(val_k) == 0:
-                            ws1.cell(r, 11).fill = yellow_fill
-                    except (ValueError, TypeError):
-                        pass
+                # 5.1 จัดการคอลัมน์ K (内件毛重KG = col 11): แบ่งกลุ่มตามเลขบิล (运单编号)
+            # เปลี่ยนค่า 0 เป็น 0.01 พร้อมทำสีเหลือง และนำไปลบออกจากค่าที่มากที่สุดในเลขบิลเดียวกัน
+            waybill_groups = {}
+            curr_wb = ""
+            for r in range(5, last_row + 1):
+                raw_wb = str(ws1.cell(r, 2).value or "").strip()
+                if raw_wb != "":
+                    curr_wb = raw_wb
+                if curr_wb not in waybill_groups:
+                    waybill_groups[curr_wb] = []
+                waybill_groups[curr_wb].append(r)
+
+            k_adjusted_count = 0
+            for wb_id, rows in waybill_groups.items():
+                zero_rows = []
+                valid_vals = []  # เก็บคู่ (row_index, float_value)
+
+                for r in rows:
+                    val_k = ws1.cell(r, 11).value
+                    if val_k is not None and str(val_k).strip() != "":
+                        try:
+                            num_k = float(val_k)
+                            if num_k == 0:
+                                zero_rows.append(r)
+                            else:
+                                valid_vals.append((r, num_k))
+                        except (ValueError, TypeError):
+                            pass
+
+                # หากมีรายการที่เป็น 0 ในเลขบิลนี้
+                if zero_rows:
+                    total_added = round(len(zero_rows) * 0.01, 4)
+
+                    # เปลี่ยนช่องที่เป็น 0 ทั้งหมดเป็น 0.01 และไฮไลต์สีเหลือง
+                    for zr in zero_rows:
+                        ws1.cell(zr, 11).value = 0.01
+                        ws1.cell(zr, 11).fill = yellow_fill
+                        k_adjusted_count += 1
+
+                    # นำผลรวมที่เพิ่มไปลบออกจากแถวที่มีค่า 内件毛重KG มากที่สุดในบิลเดียวกัน
+                    if valid_vals:
+                        max_row, max_val = max(valid_vals, key=lambda x: x[1])
+                        new_max_val = round(max_val - total_added, 4)
+                        ws1.cell(max_row, 11).value = new_max_val
+                        # ไฮไลต์สีเหลืองที่ช่องที่ถูกหักออกด้วยเพื่อให้ตรวจสอบง่าย (หากไม่ต้องการสี ลบบรรทัดล่างนี้ได้)
+                        ws1.cell(max_row, 11).fill = yellow_fill
 
             # 6. สร้างหรืออัปเดต Sheet2 สรุปยอดภาษีรายพัสดุอัตโนมัติ
             if "Sheet2" in wb.sheetnames:
