@@ -150,7 +150,13 @@ with tab1:
                 base_new_spec = final_spec
                 base_new_spec = re.sub(r'\+.*', '', base_new_spec)
                 if 'cm' in base_new_spec or 'mm' in base_new_spec:
-                    base_new_spec = re.sub(r'^(\d+(?:\.\d+)?(?:\*\d+(?:\.\d+)?){0,2}(?:cm|mm))\*.*$', r'\1', base_new_spec)
+                    parts = base_new_spec.split('*')
+                    last_unit_idx = -1
+                    for i, p in enumerate(parts):
+                        if p.endswith('cm') or p.endswith('mm'):
+                            last_unit_idx = i
+                    if last_unit_idx != -1:
+                        base_new_spec = '*'.join(parts[:last_unit_idx + 1])
                 else:
                     base_new_spec = re.sub(r'\*.*', '', base_new_spec)
                 base_new_spec = base_new_spec.strip()
