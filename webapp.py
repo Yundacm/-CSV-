@@ -229,6 +229,8 @@ with tab1:
 
             # ไฟล์ที่ 1: _Processed
             df1_save = df.drop(columns=helper_cols)
+            st.session_state['processed_df'] = df1_save.copy()
+            st.session_state['processed_filename'] = f"{base_name}_Processed.xlsx"
             output1 = io.BytesIO()
             with pd.ExcelWriter(output1, engine='openpyxl') as writer:
                 apply_row_styles(df1_save).to_excel(writer, index=False)
@@ -397,6 +399,10 @@ with tab2:
 # ==========================================
 with tab3:
     st.subheader("อัปโหลดไฟล์ 生成B (.xlsx)")
+    if 'processed_df' in st.session_state:
+        st.caption(f"🧠 พร้อมดึงข้อมูล 规格 และ 编码 จากหน่วยความจำ: `{st.session_state.get('processed_filename', 'Tab 1')}`")
+    else:
+        st.caption("ℹ️ หากต้องการคัดลอก 规格 → 规格型号 และ 编码 → 税号 อัตโนมัติ กรุณาประมวลผลไฟล์ในแท็บ 1 (清单优化) ก่อน")
     uploaded_file_3 = st.file_uploader("ลากไฟล์ 生成B (.xlsx) มาวางที่นี่", type=['xlsx'], key="uploader_tab3")
 
     if uploaded_file_3 is not None:
@@ -569,6 +575,56 @@ with tab3:
                         # ไฮไลต์สีเหลืองที่ช่องที่ถูกหักออกด้วยเพื่อให้ตรวจสอบง่าย (หากไม่ต้องการสี ลบบรรทัดล่างนี้ได้)
                         ws1.cell(max_row, 11).fill = yellow_fill
 
+            # 5.2 คัดลอก 规格 -> 规格型号 และ 编码 -> 税号 จากหน่วยความจำ Tab 1 (ถ้ามี)
+            copied_count = 0
+            if 'processed_df' in st.session_state:
+                df_proc = st.session_state['processed_df']
+
+                spec_col_idx = None
+                tax_code_col_idx = None
+                for c in range(1, ws1.max_column + 1):
+                    hdr = str(ws1.cell(4, c).value or "").strip()
+                    if hdr == "规格型号":
+                        spec_col_idx = c
+                    elif hdr == "税号":
+                        tax_code_col_idx = c
+
+                if spec_col_idx is None and tax_code_col_idx is None:
+                    st.warning("⚠️ ไม่พบคอลัมน์ '规格型号' หรือ '税号' ในแถวที่ 4 ของไฟล์ 生成B")
+                elif not all(col in df_proc.columns for col in ['运单号', '规格', '编码']):
+                    st.warning("⚠️ ข้อมูลในหน่วยความจำไม่มีคอลัมน์ 运单号, 规格 หรือ 编码 ครบตามที่กำหนด")
+                else:
+                    proc_groups = {}
+                    for _, prow in df_proc.iterrows():
+                        wb_key = str(prow.get('运单号', '') or '').strip()
+                        if wb_key.endswith('.0'):
+                            wb_key = wb_key[:-2]
+                        spec_val = "" if pd.isna(prow.get('规格')) else str(prow.get('规格')).strip()
+                        code_val = "" if pd.isna(prow.get('编码')) else str(prow.get('编码')).strip()
+                        if code_val.endswith('.0'):
+                            code_val = code_val[:-2]
+                        proc_groups.setdefault(wb_key, []).append((spec_val, code_val))
+
+                    curr_wb = ""
+                    wb_row_idx = {}
+                    for r in range(5, last_row + 1):
+                        raw_wb = str(ws1.cell(r, 2).value or "").strip()
+                        if raw_wb != "":
+                            curr_wb = raw_wb
+                        idx_in_wb = wb_row_idx.get(curr_wb, 0)
+                        wb_row_idx[curr_wb] = idx_in_wb + 1
+
+                        items = proc_groups.get(curr_wb, [])
+                        if idx_in_wb < len(items):
+                            spec_val, code_val = items[idx_in_wb]
+                            if spec_col_idx is not None:
+                                ws1.cell(r, spec_col_idx).value = spec_val
+                            if tax_code_col_idx is not None:
+                                cell_tax = ws1.cell(r, tax_code_col_idx)
+                                cell_tax.value = code_val
+                                cell_tax.number_format = '@'  # คงเลข 0 นำหน้าของ 编码/税号
+                            copied_count += 1
+                            
             # 6. สร้างหรืออัปเดต Sheet2 สรุปยอดภาษีรายพัสดุอัตโนมัติ
             if "Sheet2" in wb.sheetnames:
                 ws2 = wb["Sheet2"]
@@ -623,6 +679,8 @@ with tab3:
             out_filename_3 = f"{base_name_3}_Checked.xlsx"
 
             st.success(f"✅ ประมวลผลสำเร็จ! ปรับแก้คอลัมน์ 净重KG ทั้งหมด **{fixed_count}** แถว และปรับความสูงทุกแถวเป็น 14 เรียบร้อยแล้ว")
+            if 'processed_df' in st.session_state:
+                st.info(f"📋 คัดลอก 规格 → 规格型号 และ 编码 → 税号 จากหน่วยความจำ Tab 1 สำเร็จ **{copied_count}** แถว")
 
             if abnormal_items:
                 st.warning(f"⚠️ พบรายการที่ 净重KG เดิมมากกว่า 毛重KG เกิน 2.0 จำนวน **{len(abnormal_items)}** รายการ (ระบบปรับตัวเลขให้แล้วและไฮไลต์สีแดงในไฟล์):")
