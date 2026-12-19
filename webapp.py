@@ -686,6 +686,20 @@ with tab3:
                         pname_val = "" if pd.isna(prow.get('品名')) else str(prow.get('品名')).strip()
                         proc_name_groups.setdefault(wb_key, []).append(pname_val)
 
+            # ตารางจับคู่ชื่อแบรนด์ที่เขียนต่างกันระหว่าง 生成B กับ Processed
+            BRAND_ALIASES = {
+                '金城燕窝': 'siam',
+                '东方': 'burapa',
+                '虎星牌': 'tigerbalm',
+                '花王乐而雅': 'laurier',
+                '无品牌': 'nobrand',
+                'fish': 'fisherman',
+            }
+
+            def normalize_brand_for_compare(text):
+                b = re.sub(r'\s+', '', str(text or "")).lower()
+                return BRAND_ALIASES.get(b, b)
+
             def format_brand_title(text):
                 # ทำให้แต่ละคำขึ้นต้นด้วยตัวพิมพ์ใหญ่ เฉพาะส่วนที่เป็นภาษาอังกฤษ
                 s = re.sub(r'\s+', ' ', str(text or "")).strip()
@@ -695,14 +709,11 @@ with tab3:
                 s = str(raw_name or "").strip()
                 if not s:
                     return "", ""
-                # แปลงวงเล็บเปิดภาษาจีน （, อังกฤษ (, และขีด - เป็นช่องว่าง
                 s_norm = re.sub(r'[（\(\-—–]', ' ', s)
                 s_norm = re.sub(r'\s+', ' ', s_norm).strip()
-                # แยกด้วยช่องว่างเป็นอันดับแรก
                 if ' ' in s_norm:
                     brand, prod = s_norm.split(' ', 1)
                 else:
-                    # กรณีไม่มีช่องว่าง/วงเล็บ/ขีด ให้ช่วยแยกตรงรอยต่ออังกฤษ-จีน
                     m = re.match(r'^([A-Za-z0-9&\.\']+)\s*([\u4e00-\u9fa5].*)$', s_norm)
                     if m:
                         brand, prod = m.group(1), m.group(2)
@@ -720,15 +731,17 @@ with tab3:
                     brand, prod = s, ""
                 return format_brand_title(brand), prod.strip()
 
-            def check_product_match(genb_prod, proc_prod):
+            def check_product_match(genb_prod, proc_prod, brand_cmp=""):
+                # เงื่อนไขพิเศษ: แบรนด์ Taro หรือ Bento ใช้ชื่อสินค้าว่า 泰式辣条 ถือว่า MATCH
+                if brand_cmp in ('taro', 'bento') and '泰式辣条' in str(genb_prod or ""):
+                    return "MATCH"
+
                 g = re.sub(r'[\s\(\)（）\-\[\]【】]', '', str(genb_prod or "")).lower()
                 p = re.sub(r'[\s\(\)（）\-\[\]【】]', '', str(proc_prod or "")).lower()
                 if not g or not p:
                     return "EMPTY"
-                # 1. เช็กว่าชื่อสั้นของ 生成B อยู่ในชื่อยาวของ Processed ทั้งหมดหรือไม่
                 if g in p or p in g:
                     return "MATCH"
-                # 2. เช็กความคล้ายระดับตัวอักษร (สำหรับกรณีชื่อย่อบางคำหายไป)
                 g_chars = set(g)
                 overlap = sum(1 for ch in g_chars if ch in p)
                 ratio = overlap / len(g_chars) if g_chars else 0
@@ -774,13 +787,13 @@ with tab3:
                 proc_raw = p_items[idx_in_wb] if idx_in_wb < len(p_items) else ""
                 proc_brand, proc_prod = split_processed_name(proc_raw)
 
-                # เทียบชื่อแบรนด์ (ไม่สนตัวพิมพ์เล็ก-ใหญ่ และช่องว่าง)
-                b1_cmp = re.sub(r'\s+', '', genb_brand).lower()
-                b2_cmp = re.sub(r'\s+', '', proc_brand).lower()
+                # เทียบชื่อแบรนด์ (แปลงตาม BRAND_ALIASES ก่อนเทียบ)
+                b1_cmp = normalize_brand_for_compare(genb_brand)
+                b2_cmp = normalize_brand_for_compare(proc_brand)
                 brand_match = (b1_cmp == b2_cmp) if (b1_cmp or b2_cmp) else True
 
-                # เทียบชื่อสินค้า
-                prod_status = check_product_match(genb_prod, proc_prod)
+                # เทียบชื่อสินค้า (ส่งชื่อแบรนด์ที่เทียบแล้วเข้าไปเช็กเงื่อนไข taro / bento)
+                prod_status = check_product_match(genb_prod, proc_prod, b1_cmp or b2_cmp)
 
                 ws2.cell(s2_row, 6).value = genb_raw
                 ws2.cell(s2_row, 7).value = genb_brand
