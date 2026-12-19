@@ -662,6 +662,161 @@ with tab3:
             ws2.column_dimensions['B'].width = 18
             ws2.column_dimensions['C'].width = 14
             ws2.column_dimensions['D'].width = 14
+            # 6.1 แยกชื่อแบรนด์/ชื่อสินค้า และเปรียบเทียบระหว่าง 生成B กับ Processed ใน Sheet2 (เริ่มคอลัมน์ F)
+            green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+
+            # ค้นหาคอลัมน์ 品名(注册品名) ในแถวที่ 4 ของ Sheet1
+            genb_name_col_idx = None
+            for c in range(1, ws1.max_column + 1):
+                hdr = str(ws1.cell(4, c).value or "").strip()
+                hdr_norm = hdr.replace('（', '(').replace('）', ')').replace(' ', '')
+                if hdr_norm == "品名(注册品名)":
+                    genb_name_col_idx = c
+                    break
+
+            # เตรียมข้อมูล 品名 จากหน่วยความจำ Tab 1 (Processed) จัดกลุ่มตามเลขบิล
+            proc_name_groups = {}
+            if 'processed_df' in st.session_state:
+                df_proc_name = st.session_state['processed_df']
+                if '运单号' in df_proc_name.columns and '品名' in df_proc_name.columns:
+                    for _, prow in df_proc_name.iterrows():
+                        wb_key = str(prow.get('运单号', '') or '').strip()
+                        if wb_key.endswith('.0'):
+                            wb_key = wb_key[:-2]
+                        pname_val = "" if pd.isna(prow.get('品名')) else str(prow.get('品名')).strip()
+                        proc_name_groups.setdefault(wb_key, []).append(pname_val)
+
+            def format_brand_title(text):
+                # ทำให้แต่ละคำขึ้นต้นด้วยตัวพิมพ์ใหญ่ เฉพาะส่วนที่เป็นภาษาอังกฤษ
+                s = re.sub(r'\s+', ' ', str(text or "")).strip()
+                return re.sub(r'[A-Za-z]+', lambda m: m.group(0).capitalize(), s)
+
+            def split_genb_name(raw_name):
+                s = str(raw_name or "").strip()
+                if not s:
+                    return "", ""
+                # แปลงวงเล็บเปิดภาษาจีน （, อังกฤษ (, และขีด - เป็นช่องว่าง
+                s_norm = re.sub(r'[（\(\-—–]', ' ', s)
+                s_norm = re.sub(r'\s+', ' ', s_norm).strip()
+                # แยกด้วยช่องว่างเป็นอันดับแรก
+                if ' ' in s_norm:
+                    brand, prod = s_norm.split(' ', 1)
+                else:
+                    # กรณีไม่มีช่องว่าง/วงเล็บ/ขีด ให้ช่วยแยกตรงรอยต่ออังกฤษ-จีน
+                    m = re.match(r'^([A-Za-z0-9&\.\']+)\s*([\u4e00-\u9fa5].*)$', s_norm)
+                    if m:
+                        brand, prod = m.group(1), m.group(2)
+                    else:
+                        brand, prod = s_norm, ""
+                return format_brand_title(brand), prod.strip()
+
+            def split_processed_name(raw_name):
+                s = str(raw_name or "").strip()
+                if not s:
+                    return "", ""
+                if '-' in s:
+                    brand, prod = s.split('-', 1)
+                else:
+                    brand, prod = s, ""
+                return format_brand_title(brand), prod.strip()
+
+            def check_product_match(genb_prod, proc_prod):
+                g = re.sub(r'[\s\(\)（）\-\[\]【】]', '', str(genb_prod or "")).lower()
+                p = re.sub(r'[\s\(\)（）\-\[\]【】]', '', str(proc_prod or "")).lower()
+                if not g or not p:
+                    return "EMPTY"
+                # 1. เช็กว่าชื่อสั้นของ 生成B อยู่ในชื่อยาวของ Processed ทั้งหมดหรือไม่
+                if g in p or p in g:
+                    return "MATCH"
+                # 2. เช็กความคล้ายระดับตัวอักษร (สำหรับกรณีชื่อย่อบางคำหายไป)
+                g_chars = set(g)
+                overlap = sum(1 for ch in g_chars if ch in p)
+                ratio = overlap / len(g_chars) if g_chars else 0
+                if ratio >= 0.5:
+                    return "PARTIAL"
+                return "CHECK"
+
+            # เขียนหัวตารางเปรียบเทียบที่ Sheet2 (เริ่มคอลัมน์ F = 6 เพื่อไม่ทับคอลัมน์ A-D)
+            comp_headers = [
+                "品名(注册品名)",      # F (6)
+                "Brand_生成B",         # G (7)
+                "Product_生成B",       # H (8)
+                "品名_Processed",      # I (9)
+                "Brand_Processed",     # J (10)
+                "Product_Processed",   # K (11)
+                "Brand_Match",         # L (12)
+                "Product_Check"        # M (13)
+            ]
+            for offset, h_text in enumerate(comp_headers):
+                cell_h = ws2.cell(1, 6 + offset)
+                cell_h.value = h_text
+                cell_h.font = Font(bold=True)
+
+            brand_mismatch_count = 0
+            prod_check_count = 0
+            curr_wb = ""
+            wb_name_idx = {}
+
+            for r in range(5, last_row + 1):
+                s2_row = r - 3
+                raw_wb = str(ws1.cell(r, 2).value or "").strip()
+                if raw_wb != "":
+                    curr_wb = raw_wb
+                idx_in_wb = wb_name_idx.get(curr_wb, 0)
+                wb_name_idx[curr_wb] = idx_in_wb + 1
+
+                # ดึงค่าจาก 生成B
+                genb_raw = str(ws1.cell(r, genb_name_col_idx).value or "").strip() if genb_name_col_idx else ""
+                genb_brand, genb_prod = split_genb_name(genb_raw)
+
+                # ดึงค่าจาก Processed (Tab 1)
+                p_items = proc_name_groups.get(curr_wb, [])
+                proc_raw = p_items[idx_in_wb] if idx_in_wb < len(p_items) else ""
+                proc_brand, proc_prod = split_processed_name(proc_raw)
+
+                # เทียบชื่อแบรนด์ (ไม่สนตัวพิมพ์เล็ก-ใหญ่ และช่องว่าง)
+                b1_cmp = re.sub(r'\s+', '', genb_brand).lower()
+                b2_cmp = re.sub(r'\s+', '', proc_brand).lower()
+                brand_match = (b1_cmp == b2_cmp) if (b1_cmp or b2_cmp) else True
+
+                # เทียบชื่อสินค้า
+                prod_status = check_product_match(genb_prod, proc_prod)
+
+                ws2.cell(s2_row, 6).value = genb_raw
+                ws2.cell(s2_row, 7).value = genb_brand
+                ws2.cell(s2_row, 8).value = genb_prod
+                ws2.cell(s2_row, 9).value = proc_raw
+                ws2.cell(s2_row, 10).value = proc_brand
+                ws2.cell(s2_row, 11).value = proc_prod
+                ws2.cell(s2_row, 12).value = brand_match
+                ws2.cell(s2_row, 13).value = prod_status
+
+                # ไฮไลต์สีเมื่อแบรนด์ไม่ตรง
+                if not brand_match:
+                    ws2.cell(s2_row, 7).fill = red_fill
+                    ws2.cell(s2_row, 10).fill = red_fill
+                    ws2.cell(s2_row, 12).fill = red_fill
+                    brand_mismatch_count += 1
+                else:
+                    ws2.cell(s2_row, 12).fill = green_fill
+
+                # ไฮไลต์สีสถานะชื่อสินค้า
+                if prod_status == "MATCH":
+                    ws2.cell(s2_row, 13).fill = green_fill
+                elif prod_status == "PARTIAL":
+                    ws2.cell(s2_row, 13).fill = yellow_fill
+                elif prod_status == "CHECK":
+                    ws2.cell(s2_row, 13).fill = red_fill
+                    prod_check_count += 1
+
+            # ปรับความกว้างคอลัมน์ F-M ให้อ่านง่าย
+            col_widths_comp = {
+                'F': 26, 'G': 18, 'H': 20,
+                'I': 28, 'J': 18, 'K': 24,
+                'L': 13, 'M': 14
+            }
+            for col_l, w in col_widths_comp.items():
+                ws2.column_dimensions[col_l].width = w
 
             # 7. ปรับความสูงของทุกแถวใน Sheet1 และ Sheet2 ให้เป็น 14 ทั้งหมด
             for r in range(1, ws1.max_row + 1):
@@ -681,6 +836,13 @@ with tab3:
             st.success(f"✅ ประมวลผลสำเร็จ! ปรับแก้คอลัมน์ 净重KG ทั้งหมด **{fixed_count}** แถว และปรับความสูงทุกแถวเป็น 14 เรียบร้อยแล้ว")
             if 'processed_df' in st.session_state:
                 st.info(f"📋 คัดลอก 规格 → 规格型号 และ 编码 → 税号 จากหน่วยความจำ Tab 1 สำเร็จ **{copied_count}** แถว")
+                if genb_name_col_idx is None:
+                st.warning("⚠️ ไม่พบคอลัมน์ '品名(注册品名)' ในแถวที่ 4 ของไฟล์ 生成B (ข้ามการเทียบชื่อแบรนด์/สินค้า)")
+            elif 'processed_df' in st.session_state:
+                st.info(
+                    f"🔍 เทียบชื่อใน Sheet2 เรียบร้อย: แบรนด์ไม่ตรง **{brand_mismatch_count}** แถว | "
+                    f"ชื่อสินค้าควรตรวจสอบเพิ่ม (CHECK) **{prod_check_count}** แถว"
+                )
 
             if abnormal_items:
                 st.warning(f"⚠️ พบรายการที่ 净重KG เดิมมากกว่า 毛重KG เกิน 2.0 จำนวน **{len(abnormal_items)}** รายการ (ระบบปรับตัวเลขให้แล้วและไฮไลต์สีแดงในไฟล์):")
