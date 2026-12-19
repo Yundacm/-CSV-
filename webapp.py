@@ -836,7 +836,8 @@ with tab3:
             st.success(f"✅ ประมวลผลสำเร็จ! ปรับแก้คอลัมน์ 净重KG ทั้งหมด **{fixed_count}** แถว และปรับความสูงทุกแถวเป็น 14 เรียบร้อยแล้ว")
             if 'processed_df' in st.session_state:
                 st.info(f"📋 คัดลอก 规格 → 规格型号 และ 编码 → 税号 จากหน่วยความจำ Tab 1 สำเร็จ **{copied_count}** แถว")
-                if genb_name_col_idx is None:
+                
+            if genb_name_col_idx is None:
                 st.warning("⚠️ ไม่พบคอลัมน์ '品名(注册品名)' ในแถวที่ 4 ของไฟล์ 生成B (ข้ามการเทียบชื่อแบรนด์/สินค้า)")
             elif 'processed_df' in st.session_state:
                 st.info(
