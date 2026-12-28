@@ -106,11 +106,12 @@ with tab1:
                 if code.startswith('09') and '粒' in spec:
                     spec = spec.replace('粒', 'ml')
 
-                def repl_decimal_g_ml(m):
-                    v = float(m.group(1))
-                    u = m.group(2)
-                    return f"1{u}" if v < 1 else f"{int(v)}{u}"
-                spec = re.sub(r'(\d*\.\d+)\s*(g|ml)', repl_decimal_g_ml, spec)
+                if not code.startswith('09'):
+                    def repl_decimal_g_ml(m):
+                        v = float(m.group(1))
+                        u = m.group(2)
+                        return f"1{u}" if v < 1 else f"{int(v)}{u}"
+                    spec = re.sub(r'(\d*\.\d+)\s*(g|ml)', repl_decimal_g_ml, spec)
 
                 if '.' in spec and 'cm' in spec:
                     def repl_all_cm_nums(m):
