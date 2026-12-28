@@ -696,7 +696,16 @@ with tab3:
                 '花王乐而雅': 'laurier',
                 '无品牌': 'nobrand',
                 'fish': 'fisherman',
+                '蓝象': 'blueelephant',
+                '五马': 'wuma',
+                '蛇牌': 'snakebrand',
+                '瓦洛洛': 'warorot',
             }
+
+            # คำย่อชื่อสินค้าที่ใช้บ่อย: ถ้า Processed มีคำเหล่านี้ แล้ว 生成B ตัดเหลือคำนั้น ถือว่าถูกต้องทันที
+            SHORT_PRODUCT_KEYWORDS = [
+                '鼻通', '精华液', '洗发水', '面霜', '染发膏', '染发剂', '海苔'
+            ]
 
             def normalize_brand_for_compare(text):
                 b = re.sub(r'\s+', '', str(text or "")).lower()
@@ -734,14 +743,22 @@ with tab3:
                 return format_brand_title(brand), prod.strip()
 
             def check_product_match(genb_prod, proc_prod, brand_cmp=""):
-                # เงื่อนไขพิเศษ: แบรนด์ Taro หรือ Bento ใช้ชื่อสินค้าว่า 泰式辣条 ถือว่า MATCH
+                # เงื่อนไขพิเศษรายแบรนด์
                 if brand_cmp in ('taro', 'bento') and '泰式辣条' in str(genb_prod or ""):
+                    return "MATCH"
+                if brand_cmp == 'taokaenoi' and '海苔' in str(genb_prod or ""):
                     return "MATCH"
 
                 g = re.sub(r'[\s\(\)（）\-\[\]【】]', '', str(genb_prod or "")).lower()
                 p = re.sub(r'[\s\(\)（）\-\[\]【】]', '', str(proc_prod or "")).lower()
                 if not g or not p:
                     return "EMPTY"
+
+                # เงื่อนไขคำย่อสินค้ามาตรฐาน: ถ้ามีคำเดียวกันทั้งคู่ ถือว่า MATCH
+                for kw in SHORT_PRODUCT_KEYWORDS:
+                    if kw in g and kw in p:
+                        return "MATCH"
+
                 if g in p or p in g:
                     return "MATCH"
                 g_chars = set(g)
