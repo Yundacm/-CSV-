@@ -123,9 +123,9 @@ with tab1:
                 final_spec = spec
                 highlight = False
 
-                match = re.search(r'(\d+)\s*(g|ml|粒)\s*\*\s*(\d+)', final_spec)
+                match = re.search(r'(\d+(?:\.\d+)?)\s*(g|ml|粒)\s*\*\s*(\d+)', final_spec)
                 if match and (code == '01019900' or code.startswith('09')):
-                    base_val = int(match.group(1))
+                    base_val = float(match.group(1))
                     unit = match.group(2)
                     multiplier = int(match.group(3))
 
@@ -145,8 +145,9 @@ with tab1:
                             do_multiply = False
 
                     if do_multiply:
-                        new_val = base_val * multiplier
-                        final_spec = final_spec[:match.start()] + f"{new_val}{unit}" + final_spec[match.end():]
+                        new_val = round(base_val * multiplier, 4)
+                        new_val_str = str(int(new_val)) if new_val.is_integer() else str(new_val)
+                        final_spec = final_spec[:match.start()] + f"{new_val_str}{unit}" + final_spec[match.end():]
 
                 base_new_spec = final_spec
                 base_new_spec = re.sub(r'\+.*', '', base_new_spec)
