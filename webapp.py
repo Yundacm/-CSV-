@@ -114,11 +114,23 @@ with tab1:
                     spec = re.sub(r'(\d*\.\d+)\s*(g|ml)', repl_decimal_g_ml, spec)
 
                 if '.' in spec and 'cm' in spec:
-                    def repl_all_cm_nums(m):
+                    def repl_cm_num(m):
                         v_mm = float(m.group(0)) * 10
                         return str(int(v_mm)) if v_mm.is_integer() else str(round(v_mm, 4))
-                    spec = re.sub(r'\d+(?:\.\d+)?', repl_all_cm_nums, spec)
-                    spec = spec.replace('cm', 'mm')
+
+                    # แยกส่วนที่อยู่หลังเครื่องหมาย + ออกก่อน เพื่อไม่ให้ไปคูณของแถม/หน่วยอื่น
+                    if '+' in spec:
+                        main_part, rest_part = spec.split('+', 1)
+                        rest_part = '+' + rest_part
+                    else:
+                        main_part, rest_part = spec, ''
+
+                    parts = main_part.split('*')
+                    last_cm_idx = max((i for i, p in enumerate(parts) if 'cm' in p), default=-1)
+                    if last_cm_idx != -1:
+                        for i in range(last_cm_idx + 1):
+                            parts[i] = re.sub(r'\d+(?:\.\d+)?', repl_cm_num, parts[i]).replace('cm', 'mm')
+                        spec = '*'.join(parts) + rest_part
 
                 final_spec = spec
                 highlight = False
